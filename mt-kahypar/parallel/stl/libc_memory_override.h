@@ -10,7 +10,7 @@
 
 #include <cstddef>
 
-namespace kahypar::heap_profiler {
+namespace mt_kahypar::heap_profiler {
 
 /*!
  * Allocates size bytes of uninitialized memory. The allocation request is directly forwarded to
@@ -30,4 +30,4 @@ void *std_malloc(std::size_t size);
  */
 void std_free(void *ptr);
 
-} // namespace kahypar::heap_profiler
+} // namespace mt_kahypar::heap_profiler

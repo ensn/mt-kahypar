@@ -15,35 +15,34 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <vector>
 
 #include "mt-kahypar/parallel/stl/libc_memory_override.h"
-//#include "mt-kahypar/parallel/stl/logger.h"
 
 #ifdef KAHYPAR_ENABLE_HEAP_PROFILING
-//#include "mt-kahypar/common/constexpr_utils.h"
 
 #define GET_MACRO(X, Y, Z, FUNC, ...) FUNC
 
 #define START_HEAP_PROFILER_2(name, desc)                                                          \
-  kahypar::heap_profiler::HeapProfiler::global().start_profile(name, desc)
+  mt_kahypar::heap_profiler::HeapProfiler::global().start_profile(name, desc)
 #define START_HEAP_PROFILER_1(name) START_HEAP_PROFILER_2(name, "")
 #define START_HEAP_PROFILER(...)                                                                   \
   GET_MACRO(_, __VA_ARGS__, START_HEAP_PROFILER_2, START_HEAP_PROFILER_1)(__VA_ARGS__)
 
-#define STOP_HEAP_PROFILER() kahypar::heap_profiler::HeapProfiler::global().stop_profile()
+#define STOP_HEAP_PROFILER() mt_kahypar::heap_profiler::HeapProfiler::global().stop_profile()
 
 #define SCOPED_HEAP_PROFILER_2(name, desc, line)                                                   \
   const auto __SCOPED_HEAP_PROFILER__##line =                                                      \
-      kahypar::heap_profiler::ScopedHeapProfiler(name, desc);
+      mt_kahypar::heap_profiler::ScopedHeapProfiler(name, desc);
 #define SCOPED_HEAP_PROFILER_1(name, line) SCOPED_HEAP_PROFILER_2(name, "", line)
 #define SCOPED_HEAP_PROFILER(...)                                                                  \
   GET_MACRO(_, __VA_ARGS__, SCOPED_HEAP_PROFILER_2, SCOPED_HEAP_PROFILER_1)(__VA_ARGS__, __LINE__)
 
-#define ENABLE_HEAP_PROFILER() kahypar::heap_profiler::HeapProfiler::global().enable()
-#define DISABLE_HEAP_PROFILER() kahypar::heap_profiler::HeapProfiler::global().disable()
+#define ENABLE_HEAP_PROFILER() mt_kahypar::heap_profiler::HeapProfiler::global().enable()
+#define DISABLE_HEAP_PROFILER() mt_kahypar::heap_profiler::HeapProfiler::global().disable()
 
 #define PRINT_HEAP_PROFILE(out)                                                                    \
-  kahypar::heap_profiler::HeapProfiler::global().print_heap_profile(out)
+  mt_kahypar::heap_profiler::HeapProfiler::global().print_heap_profile(out)
 
 /*!
  * Whether heap profiling is enabled.
@@ -72,7 +71,7 @@ constexpr bool kPageProfiling = true;
 constexpr bool kPageProfiling = false;
 #endif
 
-namespace kahypar::heap_profiler {
+namespace mt_kahypar::heap_profiler {
 
 extern double max_overcommitment_factor;
 extern bool bruteforce_max_overcommitment_factor;
@@ -106,7 +105,7 @@ template <typename T> struct NoProfileAllocator {
     }
 
 #ifdef KAHYPAR_ENABLE_HEAP_PROFILING
-    void *const ptr = heap_profiler::std_malloc(n * sizeof(T));
+    void *const ptr = mt_kahypar::heap_profiler::std_malloc(n * sizeof(T));
 #else
     void *const ptr = std::malloc(n * sizeof(T));
 #endif
@@ -119,7 +118,7 @@ template <typename T> struct NoProfileAllocator {
 
   void deallocate(T *const ptr, size_t) const noexcept {
 #ifdef KAHYPAR_ENABLE_HEAP_PROFILING
-    heap_profiler::std_free(ptr);
+    mt_kahypar::heap_profiler::std_free(ptr);
 #else
     std::free(ptr);
 #endif
@@ -493,14 +492,13 @@ template <typename T> unique_ptr<T> overcommit_memory(const std::size_t size) {
     }
 
     if (!bruteforce_max_overcommitment_factor && ptr == nullptr) {
-      LOG_ERROR << "Overcommitting " << nbytes << " bytes = min(" << cur_max_overcommitment_factor
+      std::cerr << "Overcommitting " << nbytes << " bytes = min(" << cur_max_overcommitment_factor
                 << " * " << total_system_memory << " bytes, " << size << " * " << sizeof(T)
                 << " bytes) of memory failed."
                 << "Ensure that memory overcommitment is enabled on this system!";
       throw std::bad_alloc();
     } else if (ptr == nullptr) {
-      LOG_WARNING
-          << "Overcommitting " << nbytes << " bytes = min(" << cur_max_overcommitment_factor
+      std::cerr << "Overcommitting " << nbytes << " bytes = min(" << cur_max_overcommitment_factor
           << " * " << total_system_memory << " bytes, " << size << " * " << sizeof(T)
           << " bytes) of memory failed. Re-trying with a smaller max overcommitment factor.";
     } else {
@@ -508,10 +506,9 @@ template <typename T> unique_ptr<T> overcommit_memory(const std::size_t size) {
     }
   }
 
-  LOG_ERROR
-      << "Overcommitment failed for all factors. Ensure that memory overcommitment is enabled "
-      << "on this system!";
+  std::cerr << "Overcommitment failed for all factors. Ensure that memory overcommitment is enabled "
+            << "on this system!";
   throw std::bad_alloc();
 }
 
-} // namespace kahypar::heap_profiler
+} // namespace mt_kahypar::heap_profiler

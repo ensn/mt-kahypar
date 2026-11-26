@@ -16,7 +16,7 @@
 #ifdef __GLIBC__
 extern "C" {
 
-using kahypar::heap_profiler::HeapProfiler;
+using mt_kahypar::heap_profiler::HeapProfiler;
 
 extern void *__libc_malloc(size_t);
 extern void *__libc_free(void *);
@@ -34,7 +34,6 @@ void *malloc(size_t size) {
 }
 
 void free(void *p) {
-  __libc_free(p);
   HeapProfiler::global().record_free(p);
 }
 
@@ -129,7 +128,7 @@ int munmap(void *addr, size_t len) {
 #endif
 #endif
 
-namespace kahypar::heap_profiler {
+namespace mt_kahypar::heap_profiler {
 
 void *std_malloc(std::size_t size) {
 #ifdef KAHYPAR_ENABLE_HEAP_PROFILING
@@ -147,4 +146,4 @@ void std_free(void *ptr) {
 #endif
 }
 
-} // namespace kahypar::heap_profiler
+} // namespace mt_kahypar::heap_profiler

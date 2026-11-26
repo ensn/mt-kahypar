@@ -18,7 +18,7 @@
 #include <limits>
 #endif
 
-namespace kahypar::heap_profiler {
+namespace mt_kahypar::heap_profiler {
 
 double max_overcommitment_factor = 1.0;
 bool bruteforce_max_overcommitment_factor = false;
@@ -329,4 +329,4 @@ void HeapProfiler::print_statistics(
   }
 }
 
-} // namespace kahypar::heap_profiler
+} // namespace mt_kahypar::heap_profiler

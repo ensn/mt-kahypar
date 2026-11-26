@@ -36,6 +36,8 @@
 #include <tbb/scalable_allocator.h>
 #endif
 
+#include <mt-kahypar/parallel/stl/heap_profiler.h>
+
 namespace mt_kahypar {
 namespace parallel {
 
@@ -62,14 +64,19 @@ template <typename T>
 using scalable_allocator = tbb::tbb_allocator<T>;
 
 inline void* mtk_scalable_malloc(size_t size) {
-  return scalable_malloc(size);
+  void* ptr = scalable_malloc(size);
+  heap_profiler::HeapProfiler::global().record_alloc(ptr, size);
+  return ptr;
 }
 
 inline void* mtk_scalable_calloc(size_t nobj, size_t size) {
-  return scalable_calloc(nobj, size);
+  void* ptr = scalable_calloc(nobj, size);
+  heap_profiler::HeapProfiler::global().record_alloc(ptr, nobj * size);
+  return ptr;
 }
 
 inline void mtk_scalable_free(void* ptr) {
+  heap_profiler::HeapProfiler::global().record_free(ptr);
   scalable_free(ptr);
 }
 #endif
