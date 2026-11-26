@@ -91,11 +91,7 @@ namespace {
     const bool nlevel = context.isNLevelPartitioning();
     UncoarseningData<TypeTraits> uncoarseningData(nlevel, hypergraph, context);
 
-    // Initial partitioning calls this function again recursively, possibly on several threads in
-    // parallel. The heap profiler has a single global "current profile", so starting and stopping
-    // profiles from parallel calls would corrupt its tree. Therefore, only the top-level call
-    // opens profiles; allocations of nested calls count towards the enclosing profile.
-    // (A SCOPED_HEAP_PROFILER cannot be made conditional, hence START/STOP.)
+    // For disabling heap profiling in recursive calls of this function 
     const bool profile_heap = context.type == ContextType::main;
 
     utils::Timer& timer = utils::Utilities::instance().getTimer(context.utility_id);
