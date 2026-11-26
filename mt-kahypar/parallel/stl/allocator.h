@@ -42,41 +42,103 @@ namespace mt_kahypar {
 namespace parallel {
 
 #ifndef NDEBUG
+template<typename T>
+using scalable_allocator_base = std::allocator<T>;
+#else
+template<typename T>
+using scalable_allocator_base = tbb::tbb_allocator<T>;
+#endif
+
+/*!
+ * Allocator for mt-kahypar's containers (vec, scalable_queue, buffered_vector, ...).
+ * Forwards to scalable_allocator_base and, if heap profiling is compiled in, records every
+ * allocation and deallocation with the heap profiler.
+ */
+template<typename T>
+class scalable_allocator {
+ public:
+  using value_type = T;
+
+  scalable_allocator() noexcept = default;
+  // Containers convert the allocator to other element types (e.g. std::deque allocates
+  // blocks of T* in addition to T), so converting between element types must be possible.
+  template<typename U>
+  scalable_allocator(const scalable_allocator<U>&) noexcept { }
+
+  T* allocate(size_t n) {
+    T* ptr = scalable_allocator_base<T>().allocate(n);
+    if constexpr (kHeapProfiling) {
+      heap_profiler::HeapProfiler::global().record_alloc(ptr, n * sizeof(T));
+    }
+    return ptr;
+  }
+
+  void deallocate(T* ptr, size_t n) noexcept {
+    if constexpr (kHeapProfiling) {
+      heap_profiler::HeapProfiler::global().record_free(ptr);
+    }
+    scalable_allocator_base<T>().deallocate(ptr, n);
+  }
+
+  // The allocator holds no state, so any two instances can free each other's memory.
+  template<typename U>
+  bool operator==(const scalable_allocator<U>&) const noexcept {
+    return true;
+  }
+
+  template<typename U>
+  bool operator!=(const scalable_allocator<U>&) const noexcept {
+    return false;
+  }
+};
+
+#ifndef NDEBUG
 // note: tbb allocators will still be used for TBB data structures such as
 // tbb::concurrent_vector, tbb::concurrent_queue or tbb::enumerable_thread_specific
 
-template<typename T>
-using scalable_allocator = std::allocator<T>;
-
 inline void* mtk_scalable_malloc(size_t size) {
-  return malloc(size);
+  void* ptr = malloc(size);
+  if constexpr (kHeapProfiling) {
+    heap_profiler::HeapProfiler::global().record_alloc(ptr, size);
+  }
+  return ptr;
 }
 
 inline void* mtk_scalable_calloc(size_t nobj, size_t size) {
-  return calloc(nobj, size);
+  void* ptr = calloc(nobj, size);
+  if constexpr (kHeapProfiling) {
+    heap_profiler::HeapProfiler::global().record_alloc(ptr, nobj * size);
+  }
+  return ptr;
 }
 
 inline void mtk_scalable_free(void* ptr) {
   free(ptr);
+  if constexpr (kHeapProfiling) {
+    heap_profiler::HeapProfiler::global().record_free(ptr);
+  }
 }
 #else
-template <typename T>
-using scalable_allocator = tbb::tbb_allocator<T>;
-
 inline void* mtk_scalable_malloc(size_t size) {
   void* ptr = scalable_malloc(size);
-  heap_profiler::HeapProfiler::global().record_alloc(ptr, size);
+  if constexpr (kHeapProfiling) {
+    heap_profiler::HeapProfiler::global().record_alloc(ptr, size);
+  }
   return ptr;
 }
 
 inline void* mtk_scalable_calloc(size_t nobj, size_t size) {
   void* ptr = scalable_calloc(nobj, size);
-  heap_profiler::HeapProfiler::global().record_alloc(ptr, nobj * size);
+  if constexpr (kHeapProfiling) {
+    heap_profiler::HeapProfiler::global().record_alloc(ptr, nobj * size);
+  }
   return ptr;
 }
 
 inline void mtk_scalable_free(void* ptr) {
-  heap_profiler::HeapProfiler::global().record_free(ptr);
+  if constexpr (kHeapProfiling) {
+    heap_profiler::HeapProfiler::global().record_free(ptr);
+  }
   scalable_free(ptr);
 }
 #endif

@@ -1,7 +1,7 @@
 /*******************************************************************************
  * Heap profiler to measure heap memory usage.
  *
- * @file:   heap_profiler.cc
+ * @file:   heap_profiler.cpp
  * @author: Daniel Salwasser
  * @date:   21.10.2023
  ******************************************************************************/
@@ -9,44 +9,9 @@
 #include "mt-kahypar/macros.h" //for ASSERT macro
 
 #include <algorithm>
-
-#ifdef __linux__
-#include <unistd.h>
-#elif _WIN32
-#include <windows.h>
-#else
 #include <limits>
-#endif
 
 namespace mt_kahypar::heap_profiler {
-
-double max_overcommitment_factor = 1.0;
-bool bruteforce_max_overcommitment_factor = false;
-
-// Source: https://stackoverflow.com/a/2513561
-#ifdef __linux__
-std::size_t get_total_system_memory() {
-  const long npages = sysconf(_SC_PHYS_PAGES);
-  const long pagesz = sysconf(_SC_PAGE_SIZE);
-
-  if (npages <= 0 || pagesz <= 0) {
-    return std::numeric_limits<std::size_t>::max();
-  }
-
-  return static_cast<std::size_t>(npages * pagesz);
-}
-#elif _WIN32
-std::size_t get_total_system_memory() {
-  MEMORYSTATUSEX status;
-  status.dwLength = sizeof(status);
-  GlobalMemoryStatusEx(&status);
-  return static_cast<std::size_t>(status.ullTotalPhys);
-}
-#else
-std::size_t get_total_system_memory() {
-  return std::numeric_limits<std::size_t>::max();
-}
-#endif
 
 HeapProfiler &HeapProfiler::global() {
   static HeapProfiler global("Global Heap Profiler");
