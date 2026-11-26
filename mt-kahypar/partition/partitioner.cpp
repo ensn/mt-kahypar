@@ -47,6 +47,7 @@
 #include "mt-kahypar/utils/timer.h"
 #include "mt-kahypar/utils/exception.h"
 #include "mt-kahypar/utils/utilities.h"
+#include "mt-kahypar/parallel/stl/heap_profiler.h"
 
 
 namespace mt_kahypar {
@@ -342,8 +343,13 @@ namespace mt_kahypar {
     timer.start_timer("preprocessing", "Preprocessing");
     DegreeZeroHypernodeRemover<TypeTraits> degree_zero_hn_remover(context);
     LargeHyperedgeRemover<TypeTraits> large_he_remover(context);
-    preprocess(hypergraph, context, target_graph);
-    sanitize(hypergraph, context, degree_zero_hn_remover, large_he_remover);
+    {
+      // Partitioner::partition is only called for the top-level run, so no main-context check
+      // is needed here (unlike in multilevel.cpp).
+      SCOPED_HEAP_PROFILER("Preprocessing");
+      preprocess(hypergraph, context, target_graph);
+      sanitize(hypergraph, context, degree_zero_hn_remover, large_he_remover);
+    }
     timer.stop_timer("preprocessing");
 
     // ################## MULTILEVEL & VCYCLE ##################

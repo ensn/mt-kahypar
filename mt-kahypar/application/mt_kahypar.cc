@@ -101,11 +101,15 @@ int run(int argc, char* argv[]) {
   utils::Timer& timer =
     utils::Utilities::instance().getTimer(context.utility_id);
   timer.start_timer("io_hypergraph", "I/O Hypergraph");
-  mt_kahypar_hypergraph_t hypergraph = io::readInputFile(
-      context.partition.graph_filename, context.partition.preset_type,
-      context.partition.instance_type, context.partition.file_format,
-      context.preprocessing.stable_construction_of_incident_edges,
-      /*remove_single_pin_hes=*/true, /*print_warnings=*/true);
+  mt_kahypar_hypergraph_t hypergraph { nullptr, NULLPTR_HYPERGRAPH };
+  {
+    SCOPED_HEAP_PROFILER("Input Graph");
+    hypergraph = io::readInputFile(
+        context.partition.graph_filename, context.partition.preset_type,
+        context.partition.instance_type, context.partition.file_format,
+        context.preprocessing.stable_construction_of_incident_edges,
+        /*remove_single_pin_hes=*/true, /*print_warnings=*/true);
+  }
   timer.stop_timer("io_hypergraph");
 
   // Read Target Graph
@@ -129,22 +133,28 @@ int run(int argc, char* argv[]) {
   }
 
   // Initialize Memory Pool and Algorithm/Policy Registries
-  register_memory_pool(hypergraph, context);
+  {
+    SCOPED_HEAP_PROFILER("Memory Pool");
+    register_memory_pool(hypergraph, context);
+  }
   register_algorithms_and_policies();
 
   // Partition Hypergraph
   HighResClockTimepoint start = std::chrono::high_resolution_clock::now();
   mt_kahypar_partitioned_hypergraph_t partitioned_hypergraph { nullptr, NULLPTR_PARTITION };
-  if ( context.partition.input_partition_filename != "" ) {
-    // Improve a given partition with V-cycles
-    partitioned_hypergraph = PartitionerFacade::readPartitionFile(
-      hypergraph, context, context.partition.input_partition_filename);
-    if ( context.partition.num_vcycles == 0 ) {
-      context.partition.num_vcycles = 1;
+  {
+    SCOPED_HEAP_PROFILER("Partition");
+    if ( context.partition.input_partition_filename != "" ) {
+      // Improve a given partition with V-cycles
+      partitioned_hypergraph = PartitionerFacade::readPartitionFile(
+        hypergraph, context, context.partition.input_partition_filename);
+      if ( context.partition.num_vcycles == 0 ) {
+        context.partition.num_vcycles = 1;
+      }
+      PartitionerFacade::improve(partitioned_hypergraph, context, target_graph.get());
+    } else {
+      partitioned_hypergraph = PartitionerFacade::partition(hypergraph, context, target_graph.get());
     }
-    PartitionerFacade::improve(partitioned_hypergraph, context, target_graph.get());
-  } else {
-    partitioned_hypergraph = PartitionerFacade::partition(hypergraph, context, target_graph.get());
   }
   HighResClockTimepoint end = std::chrono::high_resolution_clock::now();
 

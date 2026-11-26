@@ -52,6 +52,7 @@
 #include "mt-kahypar/utils/cast.h"
 #include "mt-kahypar/utils/utilities.h"
 #include "mt-kahypar/utils/exception.h"
+#include "mt-kahypar/parallel/stl/heap_profiler.h"
 
 namespace mt_kahypar {
 
@@ -90,8 +91,16 @@ namespace {
     const bool nlevel = context.isNLevelPartitioning();
     UncoarseningData<TypeTraits> uncoarseningData(nlevel, hypergraph, context);
 
+    // Initial partitioning calls this function again recursively, possibly on several threads in
+    // parallel. The heap profiler has a single global "current profile", so starting and stopping
+    // profiles from parallel calls would corrupt its tree. Therefore, only the top-level call
+    // opens profiles; allocations of nested calls count towards the enclosing profile.
+    // (A SCOPED_HEAP_PROFILER cannot be made conditional, hence START/STOP.)
+    const bool profile_heap = context.type == ContextType::main;
+
     utils::Timer& timer = utils::Utilities::instance().getTimer(context.utility_id);
     timer.start_timer("coarsening", "Coarsening");
+    if ( profile_heap ) { START_HEAP_PROFILER("Coarsening"); }
     {
       std::unique_ptr<ICoarsener> coarsener = CoarsenerFactory::getInstance().createObject(
         context.coarsening.algorithm, utils::hypergraph_cast(hypergraph),
@@ -105,11 +114,13 @@ namespace {
           "Coarsened Hypergraph", context.partition.show_memory_consumption);
       }
     }
+    if ( profile_heap ) { STOP_HEAP_PROFILER(); }
     timer.stop_timer("coarsening");
 
     // ################## INITIAL PARTITIONING ##################
     io::printInitialPartitioningBanner(context);
     timer.start_timer("initial_partitioning", "Initial Partitioning");
+    if ( profile_heap ) { START_HEAP_PROFILER("Initial Partitioning"); }
     PartitionedHypergraph& phg = uncoarseningData.coarsestPartitionedHypergraph();
 
     if ( !is_vcycle ) {
@@ -185,11 +196,13 @@ namespace {
       utils::Utilities::instance().getInitialPartitioningStats(
         context.utility_id).printInitialPartitioningStats();
     }
+    if ( profile_heap ) { STOP_HEAP_PROFILER(); }
     timer.stop_timer("initial_partitioning");
 
     // ################## UNCOARSENING ##################
     io::printLocalSearchBanner(context);
     timer.start_timer("refinement", "Refinement");
+    if ( profile_heap ) { START_HEAP_PROFILER("Refinement"); }
     std::unique_ptr<IUncoarsener<TypeTraits>> uncoarsener(nullptr);
     ALWAYS_ASSERT(uncoarseningData.nlevel == !Hypergraph::is_static_hypergraph);
     if constexpr ( Hypergraph::is_static_hypergraph ) {
@@ -204,6 +217,7 @@ namespace {
     partitioned_hg = uncoarsener->uncoarsen();
 
     io::printPartitioningResults(partitioned_hg, context, "Local Search Results:");
+    if ( profile_heap ) { STOP_HEAP_PROFILER(); }
     timer.stop_timer("refinement");
 
     return partitioned_hg;
