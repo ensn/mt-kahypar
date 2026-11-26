@@ -344,8 +344,6 @@ namespace mt_kahypar {
     DegreeZeroHypernodeRemover<TypeTraits> degree_zero_hn_remover(context);
     LargeHyperedgeRemover<TypeTraits> large_he_remover(context);
     {
-      // Partitioner::partition is only called for the top-level run, so no main-context check
-      // is needed here (unlike in multilevel.cpp).
       SCOPED_HEAP_PROFILER("Preprocessing");
       preprocess(hypergraph, context, target_graph);
       sanitize(hypergraph, context, degree_zero_hn_remover, large_he_remover);
