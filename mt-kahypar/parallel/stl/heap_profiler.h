@@ -136,6 +136,7 @@ private:
   static constexpr std::string_view kFreeTitle = "Total Free (MiB)";
   static constexpr std::string_view kAllocsTitle = "Allocs";
   static constexpr std::string_view kFreesTitle = "Frees";
+  static constexpr std::string_view kPeakRssTitle = "Peak RSS (MiB)";
 
   static constexpr std::string_view kBranch = "|- ";
   static constexpr std::string_view kTailBranch = "`- ";
@@ -169,6 +170,8 @@ public:
     std::size_t total_free;
     std::size_t num_allocs;
     std::size_t num_frees;
+    // Peak resident set size (VmHWM) of the process while this profile was active.
+    std::size_t peak_rss;
 
     HeapProfileTreeNode(std::string_view name, std::string description, HeapProfileTreeNode *parent)
         : name(name),
@@ -179,7 +182,8 @@ public:
           total_alloc(0),
           total_free(0),
           num_allocs(0),
-          num_frees(0) {}
+          num_frees(0),
+          peak_rss(0) {}
 
     template <typename NodeAllocator> void free(NodeAllocator node_allocator) {
       for (HeapProfileTreeNode *child : children) {
@@ -205,6 +209,7 @@ private:
     std::size_t total_free;
     std::size_t num_allocs;
     std::size_t num_frees;
+    std::size_t peak_rss;
 
     HeapProfileTreeStats(const HeapProfileTreeNode &node) {
       std::size_t name_length = node.name.length();
@@ -218,6 +223,7 @@ private:
       total_free = node.total_free;
       num_allocs = node.num_allocs;
       num_frees = node.num_frees;
+      peak_rss = node.peak_rss;
 
       for (auto const &child : node.children) {
         HeapProfileTreeStats child_stats(*child);
@@ -228,6 +234,7 @@ private:
         total_free = std::max(total_free, child_stats.total_free);
         num_allocs = std::max(num_allocs, child_stats.num_allocs);
         num_frees = std::max(num_frees, child_stats.num_frees);
+        peak_rss = std::max(peak_rss, child_stats.peak_rss);
       }
     }
   };
@@ -380,6 +387,15 @@ private:
 
   std::size_t _max_depth = std::numeric_limits<std::size_t>::max();
   bool _highlight_peak_memory_node = true;
+
+  // ! Whether to clean the allocator caches at the end of each profile to break down the RSS
+  // ! (env MTK_HEAP_PROFILER_RSS_BREAKDOWN=1). This changes the behavior of later phases.
+  bool _rss_breakdown = false;
+
+  // ! Credits the current VmHWM to all active profiles and resets VmHWM (/proc/self/clear_refs).
+  void sample_peak_rss();
+  // ! Appends an RSS breakdown at the end of the current profile to its annotation.
+  void annotate_rss_breakdown();
   bool _print_data_structs = false;
   std::size_t _min_data_struct_size = 0;
 

@@ -11,14 +11,121 @@
 #include <algorithm>
 #include <limits>
 
+#include <new>
+
+#include <fcntl.h>
+#include <malloc.h>
+#include <unistd.h>
+
+#include <cstdio>
+#include <cstring>
+
+#ifdef NDEBUG
+#include <tbb/scalable_allocator.h>
+#endif
+
 namespace mt_kahypar::heap_profiler {
 
-HeapProfiler &HeapProfiler::global() {
-  static HeapProfiler global("Global Heap Profiler");
-  return global;
+namespace {
+// Set while the current thread executes heap profiler code. Allocations the profiler
+// makes itself (address map, tree nodes, strings) go through the overridden libc
+// functions and would otherwise re-enter the profiler and deadlock on _mutex.
+constinit thread_local bool t_in_profiler = false;
+
+class ReentrancyGuard {
+ public:
+  ReentrancyGuard() : _active(!t_in_profiler) { t_in_profiler = true; }
+  ~ReentrancyGuard() { if (_active) t_in_profiler = false; }
+  bool active() const { return _active; }
+ private:
+  bool _active;
+};
+// Reads the value (in kB) of a field of /proc/self/status, e.g. "VmHWM:". Returns bytes.
+// Uses only stack memory, so it is safe to call from inside the profiler.
+std::size_t read_proc_status_field(const char *field) {
+  char buffer[8192];
+  const int fd = ::open("/proc/self/status", O_RDONLY);
+  if (fd < 0) {
+    return 0;
+  }
+  const ssize_t len = ::read(fd, buffer, sizeof(buffer) - 1);
+  ::close(fd);
+  if (len <= 0) {
+    return 0;
+  }
+  buffer[len] = '\0';
+  const char *pos = std::strstr(buffer, field);
+  if (pos == nullptr) {
+    return 0;
+  }
+  return std::strtoull(pos + std::strlen(field), nullptr, 10) * 1024;
 }
 
-HeapProfiler::HeapProfiler(std::string_view name) : _tree(name) {}
+void reset_peak_rss() {
+  // Writing "5" to clear_refs resets VmHWM to the current RSS (Linux >= 4.0).
+  const int fd = ::open("/proc/self/clear_refs", O_WRONLY);
+  if (fd >= 0) {
+    [[maybe_unused]] const ssize_t ret = ::write(fd, "5", 1);
+    ::close(fd);
+  }
+}
+
+std::string to_mib(const std::size_t bytes) {
+  char buffer[32];
+  std::snprintf(buffer, sizeof(buffer), "%.1f", bytes / (1024.0 * 1024.0));
+  return buffer;
+}
+
+std::string to_mib_signed(const std::size_t a, const std::size_t b) {
+  char buffer[32];
+  std::snprintf(buffer, sizeof(buffer), "%.1f",
+                (static_cast<double>(a) - static_cast<double>(b)) / (1024.0 * 1024.0));
+  return buffer;
+}
+}  // namespace
+
+HeapProfiler &HeapProfiler::global() {
+  // Intentionally never destroyed: the libc overrides keep calling into the profiler
+  // until the very end of the process, including after static destructors have run.
+  alignas(HeapProfiler) static unsigned char storage[sizeof(HeapProfiler)];
+  static HeapProfiler *global = new (storage) HeapProfiler("Global Heap Profiler");
+  return *global;
+}
+
+HeapProfiler::HeapProfiler(std::string_view name) : _tree(name) {
+  const char *breakdown = std::getenv("MTK_HEAP_PROFILER_RSS_BREAKDOWN");
+  _rss_breakdown = breakdown != nullptr && breakdown[0] == '1';
+}
+
+void HeapProfiler::sample_peak_rss() {
+  const std::size_t hwm = read_proc_status_field("VmHWM:");
+  for (HeapProfileTreeNode *node = _tree.currentNode; node != nullptr; node = node->parent) {
+    node->peak_rss = std::max(node->peak_rss, hwm);
+  }
+  reset_peak_rss();
+}
+
+void HeapProfiler::annotate_rss_breakdown() {
+  HeapProfileTreeNode &node = *_tree.currentNode;
+  // Live bytes recorded by the profiler (all profiles), i.e. what the program currently uses.
+  const std::size_t live = _tree.root.total_alloc - _tree.root.total_free;
+  const std::size_t anon_before = read_proc_status_field("RssAnon:");
+  std::size_t anon_after_tbb = anon_before;
+#ifdef NDEBUG
+  scalable_allocation_command(TBBMALLOC_CLEAN_ALL_BUFFERS, nullptr);
+  anon_after_tbb = read_proc_status_field("RssAnon:");
+#endif
+  malloc_trim(0);
+  const std::size_t anon_after_trim = read_proc_status_field("RssAnon:");
+
+  node.annotation += "end: live=" + to_mib(live) +
+                     " anon=" + to_mib(anon_before) +
+                     " tbb_cached=" + to_mib_signed(anon_before, anon_after_tbb) +
+                     " glibc_cached=" + to_mib_signed(anon_after_tbb, anon_after_trim) +
+                     " untracked=" + to_mib_signed(anon_after_trim, live);
+  // Cleaning lowered the RSS, so restart the peak measurement from here.
+  reset_peak_rss();
+}
 
 HeapProfiler::~HeapProfiler() {
   _tree.root.free(_node_allocator);
@@ -34,7 +141,10 @@ void HeapProfiler::disable() {
 
 void HeapProfiler::start_profile(std::string_view name, std::string desc) {
   if (_enabled) {
+    ReentrancyGuard reentrancy_guard;
     std::lock_guard<std::mutex> guard(_mutex);
+
+    sample_peak_rss();
 
     HeapProfileTreeNode *node = _node_allocator.create(name, desc, _tree.currentNode);
     _tree.currentNode->children.push_back(node);
@@ -45,14 +155,23 @@ void HeapProfiler::start_profile(std::string_view name, std::string desc) {
 void HeapProfiler::stop_profile() {
   if (_enabled) {
     ASSERT(_tree.currentNode->parent != nullptr, "The root heap profile cannot be stopped.");
+    ReentrancyGuard reentrancy_guard;
     std::lock_guard<std::mutex> guard(_mutex);
 
+    sample_peak_rss();
+    if (_rss_breakdown) {
+      annotate_rss_breakdown();
+    }
     _tree.currentNode = _tree.currentNode->parent;
   }
 }
 
 void HeapProfiler::record_alloc(const void *ptr, std::size_t size) {
-  if (_enabled) {
+  if (_enabled && ptr != nullptr) {
+    ReentrancyGuard reentrancy_guard;
+    if (!reentrancy_guard.active()) {
+      return;
+    }
     std::lock_guard<std::mutex> guard(_mutex);
 
     for (HeapProfileTreeNode *node = _tree.currentNode; node != nullptr; node = node->parent) {
@@ -85,7 +204,11 @@ void HeapProfiler::record_alloc(const void *ptr, std::size_t size) {
 }
 
 void HeapProfiler::record_free(const void *ptr) {
-  if (_enabled) {
+  if (_enabled && ptr != nullptr) {
+    ReentrancyGuard reentrancy_guard;
+    if (!reentrancy_guard.active()) {
+      return;
+    }
     std::lock_guard<std::mutex> guard(_mutex);
 
     if (auto search = _address_map.find(ptr); search != _address_map.end()) {
@@ -117,6 +240,12 @@ void HeapProfiler::set_highlight_peak_memory_node(bool highlight) {
 }
 
 void HeapProfiler::print_heap_profile(std::ostream &out) {
+  // Do not attribute the allocations made for printing to the profile.
+  ReentrancyGuard reentrancy_guard;
+  if (_enabled) {
+    std::lock_guard<std::mutex> guard(_mutex);
+    sample_peak_rss();
+  }
   if (_num_suspicious_allocs > 0) {
     out << "[Warning] The heap profiler recorded some allocations twice (#"
         << _num_suspicious_allocs << ", " << to_megabytes(_sum_suspicious_allocs) << " MiB)\n";
@@ -135,9 +264,11 @@ void HeapProfiler::print_heap_profile(std::ostream &out) {
   stats.total_free = std::max(kAllocTitle.length(), to_megabytes(stats.total_free).length());
   stats.num_allocs = std::max(kAllocsTitle.length(), std::to_string(stats.num_allocs).length());
   stats.num_frees = std::max(kFreesTitle.length(), std::to_string(stats.num_frees).length());
+  stats.peak_rss = std::max(kPeakRssTitle.length(), to_megabytes(stats.peak_rss).length());
 
   out << std::string(stats.len + kNameDel.length() + kPercentageLength - 1, kHeadingPadding) << ' ';
   out << kMaxAllocTitle << std::string(stats.peak_memory - kMaxAllocTitle.length() + 1, ' ');
+  out << kPeakRssTitle << std::string(stats.peak_rss - kPeakRssTitle.length() + 1, ' ');
   out << kAllocTitle << std::string(stats.total_alloc - kAllocTitle.length() + 1, ' ');
   out << kFreeTitle << std::string(stats.total_free - kFreeTitle.length() + 1, ' ');
   out << kAllocsTitle << std::string(stats.num_allocs - kAllocsTitle.length() + 1, ' ');
@@ -277,6 +408,9 @@ void HeapProfiler::print_statistics(
 ) {
   const std::string peak_memory_size = to_megabytes(node.peak_memory);
   out << peak_memory_size << std::string(stats.peak_memory - peak_memory_size.length() + 1, ' ');
+
+  const std::string peak_rss_size = to_megabytes(node.peak_rss);
+  out << peak_rss_size << std::string(stats.peak_rss - peak_rss_size.length() + 1, ' ');
 
   const std::string total_alloc_size = to_megabytes(node.total_alloc);
   out << total_alloc_size << std::string(stats.total_alloc - total_alloc_size.length() + 1, ' ');

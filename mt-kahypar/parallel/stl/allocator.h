@@ -50,6 +50,31 @@ using scalable_allocator_base = tbb::tbb_allocator<T>;
 #endif
 
 /*!
+ * Whether scalable_allocator has to record its allocations with the heap profiler itself.
+ *
+ * The heap profiler overrides the libc allocation functions (libc_memory_override.cpp), so
+ * everything served by glibc's malloc is already recorded there. tbbmalloc, however, obtains
+ * its memory via mmap and bypasses libc entirely, so allocations served by tbbmalloc must be
+ * recorded here. Recording in both places would count an allocation twice.
+ */
+inline bool scalable_allocator_must_record() {
+  if constexpr (!kHeapProfiling) {
+    return false;
+  } else {
+#ifndef NDEBUG
+    return false;  // std::allocator -> operator new -> malloc (recorded by the libc override)
+#else
+    // tbb::tbb_allocator falls back to malloc if tbbmalloc cannot be loaded.
+    // (Careful: despite its name, tbb::detail::r1::is_tbbmalloc_used() returns true if the
+    // *standard* malloc is used, so use the public API.)
+    static const bool uses_tbbmalloc =
+      tbb::tbb_allocator<char>::allocator_type() == tbb::tbb_allocator<char>::scalable;
+    return uses_tbbmalloc;
+#endif
+  }
+}
+
+/*!
  * Allocator for mt-kahypar's containers (vec, scalable_queue, buffered_vector, ...).
  * Forwards to scalable_allocator_base and, if heap profiling is compiled in, records every
  * allocation and deallocation with the heap profiler.
@@ -67,14 +92,14 @@ class scalable_allocator {
 
   T* allocate(size_t n) {
     T* ptr = scalable_allocator_base<T>().allocate(n);
-    if constexpr (kHeapProfiling) {
+    if (scalable_allocator_must_record()) {
       heap_profiler::HeapProfiler::global().record_alloc(ptr, n * sizeof(T));
     }
     return ptr;
   }
 
   void deallocate(T* ptr, size_t n) noexcept {
-    if constexpr (kHeapProfiling) {
+    if (scalable_allocator_must_record()) {
       heap_profiler::HeapProfiler::global().record_free(ptr);
     }
     scalable_allocator_base<T>().deallocate(ptr, n);
@@ -96,29 +121,20 @@ class scalable_allocator {
 // note: tbb allocators will still be used for TBB data structures such as
 // tbb::concurrent_vector, tbb::concurrent_queue or tbb::enumerable_thread_specific
 
+// malloc/calloc/free are recorded by the libc override of the heap profiler.
 inline void* mtk_scalable_malloc(size_t size) {
-  void* ptr = malloc(size);
-  if constexpr (kHeapProfiling) {
-    heap_profiler::HeapProfiler::global().record_alloc(ptr, size);
-  }
-  return ptr;
+  return malloc(size);
 }
 
 inline void* mtk_scalable_calloc(size_t nobj, size_t size) {
-  void* ptr = calloc(nobj, size);
-  if constexpr (kHeapProfiling) {
-    heap_profiler::HeapProfiler::global().record_alloc(ptr, nobj * size);
-  }
-  return ptr;
+  return calloc(nobj, size);
 }
 
 inline void mtk_scalable_free(void* ptr) {
   free(ptr);
-  if constexpr (kHeapProfiling) {
-    heap_profiler::HeapProfiler::global().record_free(ptr);
-  }
 }
 #else
+// scalable_malloc & co. are served by tbbmalloc, which bypasses libc, so record them here.
 inline void* mtk_scalable_malloc(size_t size) {
   void* ptr = scalable_malloc(size);
   if constexpr (kHeapProfiling) {
