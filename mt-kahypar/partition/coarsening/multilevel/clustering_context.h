@@ -121,6 +121,27 @@ struct ClusteringContext {
     }
   }
 
+  bool isHighDegreeVertex(const Hypergraph& current_hg, const HypernodeID u) {
+    return rater.isHighDegreeVertex(current_hg, u);
+  }
+
+  // ! Rates a high-degree vertex with a parallel neighborhood scan (see
+  // ! MultilevelVertexPairRater::rateHighDegreeVertex). Must only be called while no other
+  // ! thread modifies the clustering.
+  template<typename ScorePolicy, typename HeavyNodePenaltyPolicy, typename AcceptancePolicy>
+  Rating rateHighDegreeVertex(const Hypergraph& current_hg, const HypernodeID u,
+                              vec<MultilevelVertexPairRater::AtomicID>& scratch) {
+    if (fixed_vertices.hasFixedVertices()) {
+      return rater.rateHighDegreeVertex<ScorePolicy, HeavyNodePenaltyPolicy, AcceptancePolicy, true>(
+                  current_hg, u, cluster_ids, clustering_data.clusterWeight(), fixed_vertices,
+                  max_allowed_node_weight, scratch);
+    } else {
+      return rater.rateHighDegreeVertex<ScorePolicy, HeavyNodePenaltyPolicy, AcceptancePolicy, false>(
+                  current_hg, u, cluster_ids, clustering_data.clusterWeight(), fixed_vertices,
+                  max_allowed_node_weight, scratch);
+    }
+  }
+
   MT_KAHYPAR_ATTRIBUTE_ALWAYS_INLINE
   bool matchVertices(const Hypergraph& current_hg, const HypernodeID u, const HypernodeID v) {
     bool success;

@@ -193,6 +193,12 @@ class MultilevelCoarsener : public ICoarsener,
 
     const HypernodeID hierarchy_contraction_limit = hierarchyContractionLimit(current_hg);
     DBG << V(current_hg.initialNumNodes()) << V(hierarchy_contraction_limit);
+    // Phase 1: rate and match all vertices in parallel. If enabled, high-degree vertices are
+    // only collected here, since rating them would require a large rating map per thread.
+    const bool defer_high_degree_vertices = _context.coarsening.defer_high_degree_vertices;
+    for (auto& deferred : _deferred_vertices) {
+      deferred.clear();
+    }
     tbb::parallel_for(ID(0), current_hg.initialNumNodes(), [&](const HypernodeID id) {
       ASSERT(id < _current_vertices.size());
       const HypernodeID hn = _current_vertices[id];
@@ -200,12 +206,42 @@ class MultilevelCoarsener : public ICoarsener,
       //  1.) The contraction limit of the current level is not reached
       //  2.) Vertex hn is not matched before
       if (current_hg.nodeIsEnabled(hn) && cc.shouldContinue() && cc.vertexIsUnmatched(hn)) {
+        if (defer_high_degree_vertices && cc.isHighDegreeVertex(current_hg, hn)) {
+          _deferred_vertices.local().push_back(hn);
+          return;
+        }
         const Rating rating = cc.template rate<ScorePolicy, HeavyNodePenaltyPolicy, AcceptancePolicy>(current_hg, hn);
         if (rating.target != kInvalidHypernode) {
           cc.matchVertices(current_hg, hn, rating.target);
         }
       }
     });
+
+    // Phase 2: rate and match the deferred high-degree vertices one after another. Each rating
+    // scans the neighborhood in parallel and accumulates the ratings in the scratch buffer of
+    // two-hop clustering, which is idle at this point. Since vertices are matched sequentially,
+    // no concurrent clustering updates can happen while a rating is computed.
+    if (defer_high_degree_vertices) {
+      _timer.start_timer("high_degree_clustering", "High-Degree Clustering");
+      // Make the node count exact again (phase 1 updates it lazily per thread)
+      cc.finalNumNodes();
+      for (const auto& deferred : _deferred_vertices) {
+        for (const HypernodeID hn : deferred) {
+          if (!cc.shouldContinue()) {
+            break;
+          }
+          // hn may have been chosen as target by another vertex in phase 1 or 2
+          if (cc.vertexIsUnmatched(hn)) {
+            const Rating rating = cc.template rateHighDegreeVertex<ScorePolicy, HeavyNodePenaltyPolicy, AcceptancePolicy>(
+              current_hg, hn, _two_hop_clustering.scratchBuffer());
+            if (rating.target != kInvalidHypernode) {
+              cc.matchVertices(current_hg, hn, rating.target);
+            }
+          }
+        }
+      }
+      _timer.stop_timer("high_degree_clustering");
+    }
 
     if ( _context.partition.show_detailed_clustering_timings ) {
       _timer.stop_timer("clustering_level_" + std::to_string(_pass_nr));
@@ -258,6 +294,8 @@ class MultilevelCoarsener : public ICoarsener,
   ConcurrentClusteringData _clustering_data;
   HypernodeID _initial_num_nodes;
   parallel::scalable_vector<HypernodeID> _current_vertices;
+  // ! High-degree vertices collected in phase 1 of a clustering pass (per thread)
+  tbb::enumerable_thread_specific<parallel::scalable_vector<HypernodeID>> _deferred_vertices;
   int _pass_nr;
   utils::ProgressBar _progress_bar;
   bool _enable_randomization;

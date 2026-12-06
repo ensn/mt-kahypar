@@ -534,6 +534,12 @@ namespace mt_kahypar {
       "if its degree is greater than this threshold."
     )->capture_default_str();
     app.add_option(
+      "--c-defer-high-degree-vertices",
+      context.coarsening.defer_high_degree_vertices,
+      "Multilevel coarsener: rate and match high-degree vertices after all other vertices, one at a time "
+      "with a parallel neighborhood scan, instead of using a large rating map per thread."
+    )->capture_default_str();
+    app.add_option(
       "--c-num-sub-rounds",
       context.coarsening.num_sub_rounds_deterministic,
       "Number of sub-rounds used for deterministic coarsening."

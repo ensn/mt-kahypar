@@ -114,6 +114,10 @@ struct CoarseningParameters {
   double minimum_shrink_factor = 1.1;
   double maximum_shrink_factor = 2.5;
   size_t vertex_degree_sampling_threshold = 200000;
+  // Multilevel coarsener: rate high-degree vertices (those that would need one of the
+  // large thread-local rating maps) in a second, sequential phase whose neighborhood
+  // scan is parallelized. Avoids one large rating map per thread.
+  bool defer_high_degree_vertices = true;
 
   // parameters for deterministic coarsening
   size_t num_sub_rounds_deterministic = 16;

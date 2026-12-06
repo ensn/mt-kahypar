@@ -136,6 +136,7 @@ namespace mt_kahypar {
       str << "  Resolve Node Swaps:                 " << std::boolalpha << params.det_resolve_swaps << std::endl;
     } else {
       str << "  Vertex Degree Sampling Threshold:   " << params.vertex_degree_sampling_threshold << std::endl;
+      str << "  Defer High-Degree Vertices:         " << std::boolalpha << params.defer_high_degree_vertices << std::endl;
     }
     if ( verbose && params.algorithm == CoarseningAlgorithm::multilevel_coarsener ) {
       str << "  Use Two-Hop Coarsening:             " << std::boolalpha << params.use_two_hop << std::endl;

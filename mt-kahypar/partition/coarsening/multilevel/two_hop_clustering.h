@@ -65,6 +65,13 @@ class TwoHopClustering {
                          const vec<HypernodeID>& node_mapping,
                          ClusteringContext<Hypergraph>& cc);
 
+  // ! Buffer with one atomic 32-bit cell per vertex of the input hypergraph. Two-hop clustering
+  // ! only uses it inside performClustering (and resets it there), so other code may use it as
+  // ! scratch memory outside of performClustering, without any guarantees about its content.
+  vec<AtomicID>& scratchBuffer() {
+    return _cluster_count;
+  }
+
  private:
   template<typename Hypergraph>
   void matchVerticesInBucket(const Hypergraph& hg,
