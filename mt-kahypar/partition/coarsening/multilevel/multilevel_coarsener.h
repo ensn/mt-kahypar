@@ -46,6 +46,7 @@
 #include "mt-kahypar/partition/coarsening/policies/rating_acceptance_policy.h"
 #include "mt-kahypar/partition/coarsening/policies/rating_heavy_node_penalty_policy.h"
 #include "mt-kahypar/partition/coarsening/policies/rating_score_policy.h"
+#include "mt-kahypar/utils/affine_permutation.h"
 #include "mt-kahypar/utils/cast.h"
 #include "mt-kahypar/utils/exception.h"
 #include "mt-kahypar/utils/progress_bar.h"
@@ -84,7 +85,6 @@ class MultilevelCoarsener : public ICoarsener,
            utils::cast<Hypergraph>(hypergraph).maxEdgeSize(), context),
     _clustering_data(_hg.initialNumNodes(), context),
     _initial_num_nodes(utils::cast<Hypergraph>(hypergraph).initialNumNodes()),
-    _current_vertices(),
     _pass_nr(0),
     _progress_bar(utils::cast<Hypergraph>(hypergraph).initialNumNodes(), 0, false),
     _enable_randomization(true) {
@@ -99,7 +99,6 @@ class MultilevelCoarsener : public ICoarsener,
     }
 
     _progress_bar += _hg.numRemovedHypernodes();
-    _current_vertices.resize(_hg.initialNumNodes());
   }
 
   MultilevelCoarsener(const MultilevelCoarsener&) = delete;
@@ -139,17 +138,9 @@ class MultilevelCoarsener : public ICoarsener,
     cc.initializeCoarseningPass(current_hg, _context);
 
     // the actual coarsening pass
-    _current_vertices.resize(current_hg.initialNumNodes());
-    tbb::parallel_for(ID(0), current_hg.initialNumNodes(), [&](const HypernodeID hn) {
-      _current_vertices[hn] = hn;
-    });
-    if ( _enable_randomization ) {
-      utils::Randomize::instance().parallelShuffleVector( _current_vertices, UL(0), _current_vertices.size());
-    }
-
     const HypernodeID num_hns_before_pass =
       current_hg.initialNumNodes() - current_hg.numRemovedHypernodes();
-    HypernodeID current_num_nodes = performClustering(current_hg, cc);
+    HypernodeID current_num_nodes = performClustering(current_hg, vertexOrder(current_hg), cc);
     DBG << V(current_num_nodes) << V(hierarchy_contraction_limit);
 
     if (_context.coarsening.use_two_hop && current_num_nodes > two_hop_contraction_limit) {
@@ -158,10 +149,7 @@ class MultilevelCoarsener : public ICoarsener,
       if (!_context.coarsening.two_hop_full_shrinkage) {
         cc.hierarchy_contraction_limit = two_hop_contraction_limit;
       }
-      if ( _enable_randomization ) {
-        utils::Randomize::instance().parallelShuffleVector( _current_vertices, UL(0), _current_vertices.size());
-      }
-      _two_hop_clustering.performClustering(current_hg, _current_vertices, cc);
+      _two_hop_clustering.performClustering(current_hg, vertexOrder(current_hg), cc);
       _timer.stop_timer("two_hop_clustering");
 
       current_num_nodes =  cc.finalNumNodes();
@@ -183,7 +171,15 @@ class MultilevelCoarsener : public ICoarsener,
     return true;
   }
 
+  // ! Order in which the vertices are visited during clustering
+  utils::AffinePermutation vertexOrder(const Hypergraph& current_hg) const {
+    return _enable_randomization ?
+      utils::AffinePermutation::random(current_hg.initialNumNodes()) :
+      utils::AffinePermutation::identity(current_hg.initialNumNodes());
+  }
+
   HypernodeID performClustering(const Hypergraph& current_hg,
+                                const utils::AffinePermutation& vertex_order,
                                 ClusteringContext<Hypergraph>& cc) {
     // We iterate in parallel over all vertices of the hypergraph and compute its contraction partner.
     _timer.start_timer("clustering", "Clustering");
@@ -200,8 +196,7 @@ class MultilevelCoarsener : public ICoarsener,
       deferred.clear();
     }
     tbb::parallel_for(ID(0), current_hg.initialNumNodes(), [&](const HypernodeID id) {
-      ASSERT(id < _current_vertices.size());
-      const HypernodeID hn = _current_vertices[id];
+      const HypernodeID hn = static_cast<HypernodeID>(vertex_order(id));
       // We perform rating if ...
       //  1.) The contraction limit of the current level is not reached
       //  2.) Vertex hn is not matched before
@@ -293,7 +288,6 @@ class MultilevelCoarsener : public ICoarsener,
   MultilevelVertexPairRater _rater;
   ConcurrentClusteringData _clustering_data;
   HypernodeID _initial_num_nodes;
-  parallel::scalable_vector<HypernodeID> _current_vertices;
   // ! High-degree vertices collected in phase 1 of a clustering pass (per thread)
   tbb::enumerable_thread_specific<parallel::scalable_vector<HypernodeID>> _deferred_vertices;
   int _pass_nr;

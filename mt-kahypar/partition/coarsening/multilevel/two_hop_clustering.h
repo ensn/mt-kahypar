@@ -33,6 +33,7 @@
 #include "mt-kahypar/parallel/stl/scalable_vector.h"
 #include "mt-kahypar/partition/coarsening/multilevel/clustering_context.h"
 #include "mt-kahypar/partition/context.h"
+#include "mt-kahypar/utils/affine_permutation.h"
 
 
 namespace mt_kahypar {
@@ -62,7 +63,7 @@ class TwoHopClustering {
 
   template<typename Hypergraph>
   void performClustering(const Hypergraph& hg,
-                         const vec<HypernodeID>& node_mapping,
+                         const utils::AffinePermutation& node_order,
                          ClusteringContext<Hypergraph>& cc);
 
   // ! Buffer with one atomic 32-bit cell per vertex of the input hypergraph. Two-hop clustering

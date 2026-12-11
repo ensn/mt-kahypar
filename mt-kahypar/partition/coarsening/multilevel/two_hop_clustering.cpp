@@ -52,7 +52,7 @@ TwoHopClustering::TwoHopClustering(const HypernodeID num_nodes, const Context& c
 
 template<typename Hypergraph>
 void TwoHopClustering::performClustering(const Hypergraph& hg,
-                                         const vec<HypernodeID>& node_mapping,
+                                         const utils::AffinePermutation& node_order,
                                          ClusteringContext<Hypergraph>& cc) {
   // reset
   tbb::parallel_invoke([&] {
@@ -102,8 +102,7 @@ void TwoHopClustering::performClustering(const Hypergraph& hg,
 
   // collect unmatched (low degree) nodes and compute their favorite cluster
   tbb::parallel_for(ID(0), hg.initialNumNodes(), [&](const HypernodeID id) {
-    ASSERT(id < node_mapping.size());
-    const HypernodeID hn = node_mapping[id];
+    const HypernodeID hn = static_cast<HypernodeID>(node_order(id));
     if (hg.nodeIsEnabled(hn) && cc.vertexIsUnmatched(hn)
         && hg.nodeWeight(hn) <= _context.coarsening.max_allowed_node_weight / 2
         && hg.nodeDegree(hn) <= _context.coarsening.two_hop_degree_threshold) {
@@ -203,7 +202,7 @@ void TwoHopClustering::matchVerticesInBucket(const Hypergraph& hg,
 
 namespace {
   #define PERFORM_CLUSTERING(X) void TwoHopClustering::performClustering(const X& hg,                          \
-                                                                         const vec<HypernodeID>& node_mapping, \
+                                                                         const utils::AffinePermutation& node_order, \
                                                                          ClusteringContext<X>& cc)
 }
 
